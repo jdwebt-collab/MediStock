@@ -1,0 +1,47 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Ejecuta cada 2 días a las 12:00 UTC
+    - cron: "0 12 */2 * *"
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify database activity
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "Error: faltan SUPABASE_URL o SUPABASE_ANON_KEY en Secrets."
+            exit 1
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          ENDPOINT="${BASE_URL}/rest/v1/_keepalive?id=eq.1"
+
+          echo "Consultando fila de latido en Supabase..."
+          curl --fail --silent --show-error \
+            --retry 4 --retry-all-errors --retry-delay 15 \
+            -X GET "${ENDPOINT}&select=id,last_ping" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}" \
+            -H "Accept: application/json" > /dev/null
+
+          echo "Actualizando last_ping..."
+          NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          curl --fail --silent --show-error \
+            --retry 4 --retry-all-errors --retry-delay 15 \
+            -X PATCH "${ENDPOINT}" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: return=minimal" \
+            -d "{\"last_ping\":\"${NOW_ISO}\"}"
+
+          echo "Keep-alive completado correctamente a las ${NOW_ISO}."
