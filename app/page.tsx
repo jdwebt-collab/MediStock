@@ -146,9 +146,9 @@ export default function Page() {
     const profileData = result.profile ?? (result.users ?? []).find((item: any) => item.id === userId)
     if (profileData) setProfile({ full_name: profileData.full_name ?? '', role: profileData.role })
     await loadAnnouncements()
+    await loadCompras()
     const isAdmin = profileData?.role === 'super_admin'
     if (isAdmin) {
-      await loadCompras()
       setAdminUsers(result.users ?? [])
       setPatientNames(Object.fromEntries((result.users ?? []).map((item: any) => [item.id, item.full_name ?? item.email ?? 'Usuario'])))
       setMedicines((result.medicines ?? []) as Medicine[])
@@ -247,7 +247,7 @@ export default function Page() {
     <div className="mb-6 flex gap-4 border-b border-slate-200">
       <button onClick={() => setActiveTab('inventory')} className={`pb-3 px-1 text-sm font-bold border-b-2 transition-colors ${activeTab === 'inventory' ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>Inventario</button>
       {isAdmin && <button onClick={() => setActiveTab('admin')} className={`pb-3 px-1 text-sm font-bold border-b-2 transition-colors ${activeTab === 'admin' ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>Administración</button>}
-      {isAdmin && <button onClick={() => setActiveTab('compras')} className={`pb-3 px-1 text-sm font-bold border-b-2 transition-colors ${activeTab === 'compras' ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>Compras</button>}
+      <button onClick={() => setActiveTab('compras')} className={`pb-3 px-1 text-sm font-bold border-b-2 transition-colors ${activeTab === 'compras' ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>Compras</button>
       <button onClick={() => setActiveTab('settings')} className={`pb-3 px-1 text-sm font-bold border-b-2 transition-colors ${activeTab === 'settings' ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>Configuración</button>
     </div>
 
@@ -283,9 +283,9 @@ export default function Page() {
       </div>
     )}
 
-    {activeTab === 'compras' && isAdmin && (
+    {activeTab === 'compras' && (
       <div className="animate-in fade-in duration-300">
-        <ComprasTab medicines={medicines} compras={compras} patientNames={patientNames} onAction={compraAction} />
+        <ComprasTab medicines={medicines} compras={compras} patientNames={patientNames} isAdmin={isAdmin} onAction={compraAction} />
       </div>
     )}
 
@@ -372,7 +372,7 @@ function AuthScreen(props: any) { return <main className="flex min-h-screen item
 function AccountCard({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) { return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center gap-3"><div className="text-teal-600">{icon}</div><h2 className="font-bold">{title}</h2></div>{children}</section> }
 function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="mb-3 text-teal-600">{icon}</div><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-bold">{value}</p></div> }
 
-function ComprasTab({ medicines, compras, patientNames, onAction }: { medicines: Medicine[]; compras: Compra[]; patientNames: Record<string, string>; onAction: (method: string, payload: any) => Promise<boolean> }) {
+function ComprasTab({ medicines, compras, patientNames, isAdmin, onAction }: { medicines: Medicine[]; compras: Compra[]; patientNames: Record<string, string>; isAdmin: boolean; onAction: (method: string, payload: any) => Promise<boolean> }) {
   const today = new Date().toISOString().slice(0, 10)
   const emptyForm = { patient_id: '', medicine_id: '', medicine_name: '', purchased_at: today, quantity: '', price_usd: '', exchange_rate: '', price_bsf: '', notes: '', manual_stock: '' }
   const [form, setForm] = useState(emptyForm)
@@ -461,6 +461,7 @@ function ComprasTab({ medicines, compras, patientNames, onAction }: { medicines:
 
   return (
     <div className="space-y-6">
+      {isAdmin && (
       <section className={`rounded-2xl border p-5 shadow-sm ${editingId ? 'border-amber-300 bg-amber-50' : 'border-teal-100 bg-teal-50'}`}>
         <div className="mb-1 flex items-center justify-between">
           <h2 className="font-bold">{editingId ? '✏️ Editando compra' : 'Registrar compra de medicamento'}</h2>
@@ -530,6 +531,7 @@ function ComprasTab({ medicines, compras, patientNames, onAction }: { medicines:
           </button>
         </form>
       </section>
+      )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -555,7 +557,7 @@ function ComprasTab({ medicines, compras, patientNames, onAction }: { medicines:
                     <th className="px-4 py-3">Tasa BCV</th>
                     <th className="px-4 py-3">Bs.S</th>
                     <th className="px-4 py-3">Notas</th>
-                    <th className="px-4 py-3">Acciones</th>
+                    {isAdmin && <th className="px-4 py-3">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -568,12 +570,14 @@ function ComprasTab({ medicines, compras, patientNames, onAction }: { medicines:
                       <td className="px-4 py-3">{Number(c.exchange_rate).toFixed(4)}</td>
                       <td className="px-4 py-3 font-bold text-teal-800">Bs. {Number(c.price_bsf).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</td>
                       <td className="px-4 py-3 text-slate-500">{c.notes ?? '—'}</td>
+                      {isAdmin && (
                       <td className="px-4 py-3">
                         <div className="flex gap-3">
                           <button onClick={() => startEdit(c)} className="text-xs font-semibold text-amber-700 hover:underline">Editar</button>
                           <button onClick={() => { if (window.confirm('¿Eliminar esta compra?')) void onAction('DELETE', { id: c.id }) }} className="text-xs font-semibold text-rose-700 hover:underline">Eliminar</button>
                         </div>
                       </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
