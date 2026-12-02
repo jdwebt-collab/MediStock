@@ -9,6 +9,13 @@ function serviceClient() {
   )
 }
 
+function getCurrentEstimatedStock(medicine: { stock: number; daily_doses?: number | null; updated_at?: string | null }) {
+  if (!medicine.updated_at) return Math.max(0, Number(medicine.stock))
+  const msPassed = Date.now() - new Date(medicine.updated_at).getTime()
+  const daysPassed = Math.floor(Math.max(0, msPassed) / 86400000)
+  return Math.max(0, Number(medicine.stock) - daysPassed * Number(medicine.daily_doses ?? 1))
+}
+
 async function requireSuperAdmin(request: Request) {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
   if (!token) return null
@@ -104,10 +111,10 @@ export async function POST(request: Request) {
       // Manual override — set stock to explicit value
       await admin.from('medicines').update({ stock: manualStock }).eq('id', medicineId)
     } else {
-      // Auto — fetch current stock and add quantity
-      const { data: medicine } = await admin.from('medicines').select('stock').eq('id', medicineId).maybeSingle()
+      // Auto — fetch current estimated stock and add quantity
+      const { data: medicine } = await admin.from('medicines').select('stock, daily_doses, updated_at').eq('id', medicineId).maybeSingle()
       if (medicine) {
-        const newStock = Math.max(0, Number(medicine.stock)) + quantity
+        const newStock = getCurrentEstimatedStock(medicine) + quantity
         await admin.from('medicines').update({ stock: newStock }).eq('id', medicineId)
       }
     }
@@ -136,11 +143,11 @@ export async function DELETE(request: Request) {
   const { error } = await admin.from('compras').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  // 3. Restar stock del inventario
+  // 3. Restar stock del inventario sobre el estimado actual
   if (compra && compra.medicine_id) {
-    const { data: medicine } = await admin.from('medicines').select('stock').eq('id', compra.medicine_id).maybeSingle()
+    const { data: medicine } = await admin.from('medicines').select('stock, daily_doses, updated_at').eq('id', compra.medicine_id).maybeSingle()
     if (medicine) {
-      const newStock = Math.max(0, Number(medicine.stock) - Number(compra.quantity))
+      const newStock = Math.max(0, getCurrentEstimatedStock(medicine) - Number(compra.quantity))
       await admin.from('medicines').update({ stock: newStock }).eq('id', compra.medicine_id)
     }
   }
@@ -188,9 +195,9 @@ export async function PATCH(request: Request) {
   // Auto-ajustar stock si cambió la cantidad
   if (oldCompra && oldCompra.medicine_id && oldCompra.quantity !== quantity) {
     const delta = quantity - Number(oldCompra.quantity)
-    const { data: medicine } = await admin.from('medicines').select('stock').eq('id', oldCompra.medicine_id).maybeSingle()
+    const { data: medicine } = await admin.from('medicines').select('stock, daily_doses, updated_at').eq('id', oldCompra.medicine_id).maybeSingle()
     if (medicine) {
-      const newStock = Math.max(0, Number(medicine.stock) + delta)
+      const newStock = Math.max(0, getCurrentEstimatedStock(medicine) + delta)
       await admin.from('medicines').update({ stock: newStock }).eq('id', oldCompra.medicine_id)
     }
   }

@@ -44,6 +44,7 @@ export default function Page() {
   const [search, setSearch] = useState('')
   const [activeTab, setActiveTab] = useState<'inventory' | 'admin' | 'compras' | 'settings'>('inventory')
   const [compras, setCompras] = useState<Compra[]>([])
+  const [auditData, setAuditData] = useState<{ baselineDate: string; daysSinceStart: number; rows: any[] } | null>(null)
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [fullName, setFullName] = useState('')
   const [newPassword, setNewPassword] = useState(''); const [newEmail, setNewEmail] = useState('')
   const [adminUsers, setAdminUsers] = useState<any[]>([])
@@ -91,6 +92,13 @@ export default function Page() {
     if (response.ok) setCompras((await response.json()).compras ?? [])
   }
 
+  async function loadAudit() {
+    const { data } = await supabase?.auth.getSession() ?? { data: { session: null } }
+    if (!data.session?.access_token) return
+    const response = await fetch('/api/admin/audit', { headers: { Authorization: `Bearer ${data.session.access_token}` } })
+    if (response.ok) setAuditData(await response.json())
+  }
+
   async function compraAction(method: string, payload: any) {
     const { data } = await supabase?.auth.getSession() ?? { data: { session: null } }
     const response = await fetch('/api/compras', { method, headers: { 'Content-Type': 'application/json', ...(data.session?.access_token ? { Authorization: `Bearer ${data.session.access_token}` } : {}) }, body: JSON.stringify(payload) })
@@ -118,7 +126,7 @@ export default function Page() {
     const { data: sessionData } = await supabase?.auth.getSession() ?? { data: { session: null } }
     const response = await fetch('/api/admin/users', { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(sessionData.session?.access_token ? { Authorization: `Bearer ${sessionData.session.access_token}` } : {}) }, body: JSON.stringify(payload) })
     const result = await response.json()
-    if (response.ok && result.medicine) { setMedicines((current) => current.map((item) => item.id === result.medicine.id ? result.medicine : item)); setMessage('Inventario actualizado en Supabase.') } else setMessage(result.error ?? 'No se pudo actualizar el inventario.')
+    if (response.ok && result.medicine) { setMedicines((current) => current.map((item) => item.id === result.medicine.id ? result.medicine : item)); setMessage('Inventario actualizado en Supabase.'); void loadAudit() } else setMessage(result.error ?? 'No se pudo actualizar el inventario.')
     return response.ok
   }
 
@@ -149,6 +157,7 @@ export default function Page() {
     await loadCompras()
     const isAdmin = profileData?.role === 'super_admin'
     if (isAdmin) {
+      await loadAudit()
       setAdminUsers(result.users ?? [])
       setPatientNames(Object.fromEntries((result.users ?? []).map((item: any) => [item.id, item.full_name ?? item.email ?? 'Usuario'])))
       setMedicines((result.medicines ?? []) as Medicine[])
@@ -280,6 +289,7 @@ export default function Page() {
         <AdminUsers users={adminUsers} onAction={adminUserAction} />
         <AdminAnnouncements users={adminUsers} announcements={announcements} onAction={announcementAction} />
         <AdminInventory medicines={medicines} patientNames={patientNames} onUpdate={medicineAction} />
+        <AdminAudit auditData={auditData} patientNames={patientNames} onRefresh={loadAudit} onApply={medicineAction} />
       </div>
     )}
 
@@ -324,6 +334,64 @@ function AdminInventory({ medicines, patientNames, onUpdate }: any) {
   const [stock, setStock] = useState('')
   const [dailyDoses, setDailyDoses] = useState('')
   return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-bold">Inventario global</h2><p className="mb-4 text-sm text-slate-500">Edita las existencias directamente desde esta tabla.</p><div className="overflow-x-auto rounded-xl border"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-slate-50"><tr><th className="px-4 py-3">Paciente</th><th className="px-4 py-3">Medicamento</th><th className="px-4 py-3">Stock guardado</th><th className="px-4 py-3 font-bold">Estimado hoy</th><th className="px-4 py-3">Dosis diarias</th><th className="px-4 py-3">Acción</th></tr></thead><tbody className="divide-y">{medicines.map((medicine: Medicine) => editing === medicine.id ? <tr key={medicine.id}><td className="px-4 py-3">{patientNames[medicine.patient_id] ?? 'Paciente'}</td><td className="px-4 py-3">{medicine.name}</td><td className="px-4 py-3"><input type="number" min="0" value={stock} onChange={(event) => setStock(event.target.value)} className="w-24 rounded border px-2 py-1" /></td><td className="px-4 py-3 font-bold text-slate-700">--</td><td className="px-4 py-3"><input type="number" min="0.01" step="0.01" value={dailyDoses} onChange={(event) => setDailyDoses(event.target.value)} className="w-24 rounded border px-2 py-1" /></td><td className="px-4 py-3"><button onClick={() => void onUpdate({ medicineId: medicine.id, stock: Number(stock), dailyDoses: Number(dailyDoses) }).then((saved: boolean) => { if (saved) setEditing(null) })} className="font-semibold text-teal-700">Guardar</button></td></tr> : <tr key={medicine.id}><td className="px-4 py-3">{patientNames[medicine.patient_id] ?? 'Paciente'}</td><td className="px-4 py-3">{medicine.name}</td><td className="px-4 py-3 text-slate-400">{medicine.stock} {medicine.unit}</td><td className="px-4 py-3 font-bold text-slate-700">{Math.max(0, Number(medicine.stock) - (Math.floor(Math.max(0, Date.now() - new Date(medicine.updated_at || Date.now()).getTime()) / 86400000) * Number(medicine.daily_doses)))} {medicine.unit}</td><td className="px-4 py-3">{medicine.daily_doses}</td><td className="px-4 py-3"><button onClick={() => { setEditing(medicine.id); setStock(String(medicine.stock)); setDailyDoses(String(medicine.daily_doses)) }} className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white">Editar stock</button></td></tr>)}</tbody></table></div></section>
+}
+
+function AdminAudit({ auditData, patientNames, onRefresh, onApply }: { auditData: { baselineDate: string; daysSinceStart: number; rows: any[] } | null; patientNames: Record<string, string>; onRefresh: () => Promise<void>; onApply: (payload: { medicineId: string; stock: number; dailyDoses: number }) => Promise<boolean> }) {
+  if (!auditData) return null
+  return (
+    <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5 shadow-sm">
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-bold text-slate-900">Auditoría de inventario desde el inicio</h2>
+          <p className="text-sm text-slate-600">Corte inicial: <strong>{auditData.baselineDate}</strong> ({auditData.daysSinceStart} días transcurridos). Fórmula: Inicial + Compras − Consumo.</p>
+        </div>
+        <button onClick={() => void onRefresh()} className="self-start rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">Recalcular</button>
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="w-full min-w-[920px] text-left text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-500">
+            <tr>
+              <th className="px-4 py-3">Paciente</th>
+              <th className="px-4 py-3">Medicamento</th>
+              <th className="px-4 py-3">Inicial (15/09)</th>
+              <th className="px-4 py-3">Comprado</th>
+              <th className="px-4 py-3">Consumido</th>
+              <th className="px-4 py-3 font-bold text-indigo-800">Teórico hoy</th>
+              <th className="px-4 py-3">Estimado actual</th>
+              <th className="px-4 py-3">Desfase</th>
+              <th className="px-4 py-3">Acción</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {auditData.rows.map((r) => (
+              <tr key={r.id}>
+                <td className="px-4 py-3">{patientNames[r.patient_id] ?? 'Paciente'}</td>
+                <td className="px-4 py-3 font-semibold">{r.name}</td>
+                <td className="px-4 py-3">{r.initial_stock !== null ? `${r.initial_stock} ${r.unit}` : '—'}</td>
+                <td className="px-4 py-3">+{r.total_purchased} ({r.purchase_count})</td>
+                <td className="px-4 py-3 text-slate-500">−{r.theoretical_consumed}</td>
+                <td className="px-4 py-3 font-bold text-indigo-800">{r.theoretical_stock_today !== null ? `${r.theoretical_stock_today} ${r.unit}` : '—'}</td>
+                <td className="px-4 py-3">{r.estimated_today} {r.unit}</td>
+                <td className="px-4 py-3 font-bold">
+                  {r.difference === null ? '—' : r.difference === 0 ? <span className="text-emerald-700">0 (Exacto)</span> : <span className={r.difference > 0 ? 'text-rose-700' : 'text-amber-700'}>{r.difference > 0 ? `+${r.difference}` : r.difference}</span>}
+                </td>
+                <td className="px-4 py-3">
+                  {r.theoretical_stock_today !== null && r.difference !== 0 && (
+                    <button
+                      onClick={() => { if (window.confirm(`¿Ajustar ${r.name} al stock teórico (${r.theoretical_stock_today} ${r.unit})?`)) void onApply({ medicineId: r.id, stock: r.theoretical_stock_today, dailyDoses: r.daily_doses }) }}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                    >
+                      Aplicar teórico
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
 }
 
 function AdminUsers({ users, onAction }: { users: any[]; onAction: (method: string, payload: any) => Promise<boolean> }) {
